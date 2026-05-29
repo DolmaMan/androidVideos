@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Videos</string>
+    <string name="tab_home">Главная</string>
+    <string name="tab_profile">Профиль</string>
+    <string name="search_hint">Поиск видео…</string>
+    <string name="recent_searches">Недавние запросы</string>
+    <string name="clear_all">Очистить</string>
+    <string name="no_videos">Нет видео</string>
+    <string name="error_loading">Не удалось загрузить видео</string>
+    <string name="retry">Повторить</string>
+    <string name="profile_empty">Профиль</string>
+</resources>
