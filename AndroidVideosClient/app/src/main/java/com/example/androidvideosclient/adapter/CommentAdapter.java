@@ -13,7 +13,9 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.androidvideosclient.R;
 import com.example.androidvideosclient.model.Comment;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -50,12 +52,11 @@ public class CommentAdapter extends RecyclerView.Adapter<CommentAdapter.VH> {
     public void onBindViewHolder(@NonNull VH h, int pos) {
         Comment c = items.get(pos);
 
-        // Letter avatar
-        String name = c.getUserName();
+        String name   = c.getUserName();
         String letter = name.isEmpty() ? "?" : String.valueOf(name.charAt(0)).toUpperCase();
         h.avatar.setText(letter);
-        int color = AVATAR_COLORS[Math.abs(name.hashCode()) % AVATAR_COLORS.length];
-        h.avatar.setBackgroundTintList(ColorStateList.valueOf(color));
+        h.avatar.setBackgroundTintList(ColorStateList.valueOf(
+                AVATAR_COLORS[Math.abs(name.hashCode()) % AVATAR_COLORS.length]));
 
         h.user.setText(name);
         h.date.setText(formatDate(c.getCreatedAt()));
@@ -65,19 +66,50 @@ public class CommentAdapter extends RecyclerView.Adapter<CommentAdapter.VH> {
     @Override
     public int getItemCount() { return items.size(); }
 
-    private String formatDate(String iso) {
+    // ── Date formatting ───────────────────────────────────────────────────
+
+    /**
+     * Formats a date string for display.
+     * • < 1 min   → "только что"
+     * • < 24 h    → relative ("5 минут назад", "3 часа назад")
+     * • same year → "14 июня"
+     * • older     → "14 июня 2024"
+     *
+     * Handles both "...Z" (UTC) and bare "yyyy-MM-ddTHH:mm:ss" formats.
+     */
+    private static String formatDate(String iso) {
         if (iso == null || iso.isEmpty()) return "";
-        try {
-            OffsetDateTime dt = OffsetDateTime.parse(iso, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
-            return DateUtils.getRelativeTimeSpanString(
-                    dt.toInstant().toEpochMilli(),
-                    System.currentTimeMillis(),
-                    DateUtils.MINUTE_IN_MILLIS,
-                    DateUtils.FORMAT_ABBREV_RELATIVE).toString();
-        } catch (DateTimeParseException e) {
-            return iso.length() > 10 ? iso.substring(0, 10) : iso;
-        }
+        OffsetDateTime dt = parseDateTime(iso);
+        if (dt == null) return iso.length() > 10 ? iso.substring(0, 10) : iso;
+
+        long ms  = dt.toInstant().toEpochMilli();
+        long now = System.currentTimeMillis();
+        long diffMs = now - ms;
+
+        if (diffMs < 60_000L) return "только что";
+
+        return DateUtils.getRelativeTimeSpanString(
+                ms, now,
+                DateUtils.MINUTE_IN_MILLIS,
+                DateUtils.FORMAT_ABBREV_RELATIVE).toString();
     }
+
+    /**
+     * Tries ISO_OFFSET_DATE_TIME first ("...Z" / "...+03:00"),
+     * then falls back to ISO_LOCAL_DATE_TIME ("yyyy-MM-ddTHH:mm:ss") assuming UTC.
+     */
+    private static OffsetDateTime parseDateTime(String iso) {
+        try {
+            return OffsetDateTime.parse(iso, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        } catch (DateTimeParseException ignored) {}
+        try {
+            return LocalDateTime.parse(iso, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                    .atOffset(ZoneOffset.UTC);
+        } catch (DateTimeParseException ignored) {}
+        return null;
+    }
+
+    // ── ViewHolder ────────────────────────────────────────────────────────
 
     static class VH extends RecyclerView.ViewHolder {
         TextView avatar, user, date, text;

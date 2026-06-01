@@ -49,6 +49,8 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation("com.google.firebase:firebase-auth")
+    implementation(libs.play.services.auth)
     testImplementation(libs.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)

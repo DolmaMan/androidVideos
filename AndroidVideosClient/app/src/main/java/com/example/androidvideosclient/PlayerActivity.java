@@ -2,7 +2,6 @@ package com.example.androidvideosclient;
 
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,7 +29,6 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.common.Timeline;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -39,13 +37,13 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.androidvideosclient.adapter.CommentAdapter;
+import com.example.androidvideosclient.auth.AuthManager;
 import com.example.androidvideosclient.model.Comment;
 import com.example.androidvideosclient.model.VideoFile;
 import com.example.androidvideosclient.model.VideoGroup;
 import com.example.androidvideosclient.network.ApiClient;
 import com.google.gson.Gson;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,9 +77,11 @@ public class PlayerActivity extends AppCompatActivity {
     private String     currentQuality;
     private boolean    isFavorite;
 
-    // ── Seek / time ───────────────────────────────────────────────────────────
+    // ── Time ──────────────────────────────────────────────────────────────────
+    /** Duration in ms. Set from server's TagLib value; updated from ExoPlayer when available. */
+    private long cachedDuration = C.TIME_UNSET;
+    /** True while user is dragging seekbar — blocks progressRunnable updates. */
     private boolean isSeekingByUser = false;
-    private long    cachedDuration  = C.TIME_UNSET; // ms; populated via multiple fallbacks
 
     // ── Controls visibility ───────────────────────────────────────────────────
     private boolean isFullscreen    = false;
@@ -89,24 +89,20 @@ public class PlayerActivity extends AppCompatActivity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final long HIDE_DELAY_MS = 3_000;
-
     private final Runnable hideControlsRunnable = this::hideControls;
 
     /**
-     * The progress loop. Uses try-finally so postDelayed is GUARANTEED to run
-     * even if an exception occurs inside the loop body — this is what keeps the
-     * loop alive for the entire lifetime of the activity.
+     * Progress loop — runs every 250ms on the main thread.
+     * Uses try-finally so postDelayed is ALWAYS called even on exception,
+     * keeping the loop alive for the full activity lifetime.
      */
     private final Runnable progressRunnable = new Runnable() {
         @Override public void run() {
             try {
-                if (player != null && !isSeekingByUser) {
-                    syncTimeUI();
-                }
+                if (player != null && !isSeekingByUser) syncTimeUI();
             } catch (Exception ignored) {
-                // never let an exception break the loop
             } finally {
-                handler.postDelayed(this, 250); // always reschedule
+                handler.postDelayed(this, 250);
             }
         }
     };
@@ -169,34 +165,35 @@ public class PlayerActivity extends AppCompatActivity {
         currentQuality = pickHighestQuality();
         btnQuality.setText(currentQuality.isEmpty() ? "—" : currentQuality);
 
-        // Seed cachedDuration immediately from server-provided metadata (TagLib value).
-        // This makes the seekbar and time labels work from the very first frame,
-        // regardless of where the moov atom is in the MP4 file.
+        // Seed duration from server's TagLib value — valid before ExoPlayer prepares.
         if (videoGroup.getFiles() != null) {
             for (VideoFile f : videoGroup.getFiles()) {
                 if (f.getDurationMs() > 0) {
                     cachedDuration = f.getDurationMs();
                     if (timeTotal != null) timeTotal.setText(formatTime(cachedDuration));
-                    break; // all quality variants of the same video have the same duration
+                    break;
                 }
             }
         }
     }
 
     private void setupInsets() {
-        View topControls = findViewById(R.id.top_controls);
-        if (topControls == null) return;
-        ViewCompat.setOnApplyWindowInsetsListener(topControls, (v, insets) -> {
-            int top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
-            v.setPadding(v.getPaddingLeft(), top + dpToPx(4),
-                    v.getPaddingRight(), v.getPaddingBottom());
+        View top = findViewById(R.id.top_controls);
+        if (top == null) return;
+        ViewCompat.setOnApplyWindowInsetsListener(top, (v, insets) -> {
+            int t = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            v.setPadding(v.getPaddingLeft(), t + dpToPx(4), v.getPaddingRight(), v.getPaddingBottom());
             return insets;
         });
     }
 
-    // ── Player init ───────────────────────────────────────────────────────────
+    // ── ExoPlayer ─────────────────────────────────────────────────────────────
 
     private void initPlayer() {
+        // All HTTP requests (initial GET + all Range requests) go through
+        // DefaultHttpDataSource with our custom headers, including the ngrok
+        // bypass header.  This is why MediaPlayer failed: its MediaHTTPConnection
+        // made range requests WITHOUT our headers and they timed out/errored.
         Map<String, String> headers = new HashMap<>();
         headers.put("ngrok-skip-browser-warning", "true");
 
@@ -215,42 +212,19 @@ public class PlayerActivity extends AppCompatActivity {
         playerView.setPlayer(player);
 
         player.addListener(new Player.Listener() {
-
             @Override
             public void onPlaybackStateChanged(int state) {
-                if (bufferingProgress != null) {
+                if (bufferingProgress != null)
                     bufferingProgress.setVisibility(
                             state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                }
-                if (state == Player.STATE_READY || state == Player.STATE_BUFFERING) {
-                    refreshCachedDuration();
-                }
+                if (state == Player.STATE_READY) refreshCachedDuration();
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
-                if (btnPlayPause != null) {
-                    btnPlayPause.setImageResource(
-                            isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
-                }
+                if (btnPlayPause != null)
+                    btnPlayPause.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
                 if (isPlaying) scheduleHideControls(); else cancelHideControls();
-            }
-
-            @Override
-            public void onTimelineChanged(@NonNull Timeline timeline, int reason) {
-                // Timeline updates whenever ExoPlayer reads new metadata (including
-                // the moov atom of a non-faststart MP4).
-                refreshCachedDuration();
-            }
-
-            @Override
-            public void onPositionDiscontinuity(
-                    @NonNull Player.PositionInfo oldPos,
-                    @NonNull Player.PositionInfo newPos,
-                    int reason) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK && !isSeekingByUser) {
-                    syncTimeUI();
-                }
             }
 
             @Override
@@ -261,86 +235,59 @@ public class PlayerActivity extends AppCompatActivity {
         });
 
         updatePlayerFrameHeight();
-        startPlayback(currentQuality, 0);
-        handler.post(progressRunnable); // starts the loop; only stopped in onDestroy
-    }
 
-    private void startPlayback(String quality, long resumeMs) {
-        String url = buildStreamUrl(quality);
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(url)));
-        player.prepare();
-        if (resumeMs > 0) player.seekTo(resumeMs);
-        player.setPlayWhenReady(true);
-        // Fetch duration via MediaMetadataRetriever as a fallback for non-faststart MP4.
-        // This runs on a background thread and updates cachedDuration when done.
-        fetchDurationFallback(url);
-    }
+        // Start playback; seekTo(0) means start from beginning.
+        loadMediaAndSeek(currentQuality, 0);
 
-    private String buildStreamUrl(String quality) {
-        return ApiClient.BASE_URL
-                + "api/videos/" + videoGroup.getId()
-                + "/stream?quality=" + quality;
+        handler.post(progressRunnable);
     }
 
     /**
-     * Uses Android's MediaMetadataRetriever to extract the video duration.
-     * Runs in a background thread; posts result to main thread.
-     * This is the most reliable fallback: works even when ExoPlayer can't make
-     * range requests to read the moov atom at the end of non-faststart MP4.
+     * The ONLY way to seek in this app.
+     *
+     * We always do a full media-item restart:
+     *   setMediaItem → prepare → seekTo(posMs) → play
+     *
+     * Why not plain player.seekTo()?
+     *   player.seekTo() needs the MP4 seek-map (stbl/stco from moov).
+     *   If ExoPlayer hasn't finished reading moov yet, seekTo() is a no-op.
+     *
+     * Why does restart work?
+     *   1. ExoPlayer makes an initial GET (no Range) → reads first KB → finds moov
+     *      (fast-start file) → builds seek map in milliseconds.
+     *   2. With the seek map it calculates byte offset N for posMs.
+     *   3. It makes one precise "Range: bytes=N-" request via DefaultHttpDataSource
+     *      (which includes our ngrok header — unlike MediaHTTPConnection).
+     *   4. Video plays from posMs.
+     *
+     * cachedDuration is preserved so the seekbar max never resets mid-seek.
      */
-    private void fetchDurationFallback(String url) {
-        Map<String, String> headers = Collections.singletonMap("ngrok-skip-browser-warning", "true");
-        new Thread(() -> {
-            try {
-                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-                mmr.setDataSource(url, headers);
-                String s = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                mmr.release();
-                if (s == null) return;
-                long ms = Long.parseLong(s);
-                if (ms <= 0) return;
-                runOnUiThread(() -> {
-                    if (cachedDuration <= 0) {
-                        cachedDuration = ms;
-                        if (timeTotal != null) timeTotal.setText(formatTime(ms));
-                    }
-                });
-            } catch (Exception ignored) {}
-        }).start();
+    private void loadMediaAndSeek(String quality, long posMs) {
+        long savedDuration = cachedDuration;
+
+        String url = ApiClient.BASE_URL
+                + "api/videos/" + videoGroup.getId()
+                + "/stream?quality=" + quality;
+
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(url)));
+        player.prepare();
+        if (posMs > 0) player.seekTo(posMs);
+        player.setPlayWhenReady(true);
+
+        if (savedDuration > 0) cachedDuration = savedDuration;
     }
 
     // ── Duration helpers ──────────────────────────────────────────────────────
 
-    /**
-     * Tries all available ExoPlayer APIs to get duration (ms).
-     * Side-effects: caches the result in cachedDuration.
-     */
     private long effectiveDuration() {
         if (player == null) return cachedDuration > 0 ? cachedDuration : 0;
-
         long d = player.getDuration();
         if (d != C.TIME_UNSET && d > 0) { cachedDuration = d; return d; }
-
         d = player.getContentDuration();
         if (d != C.TIME_UNSET && d > 0) { cachedDuration = d; return d; }
-
-        try {
-            Timeline tl = player.getCurrentTimeline();
-            if (!tl.isEmpty()) {
-                Timeline.Window w = new Timeline.Window();
-                tl.getWindow(player.getCurrentMediaItemIndex(), w);
-                if (w.durationUs != C.TIME_UNSET && w.durationUs > 0) {
-                    d = w.durationUs / 1000;
-                    cachedDuration = d;
-                    return d;
-                }
-            }
-        } catch (Exception ignored) {}
-
         return cachedDuration > 0 ? cachedDuration : 0;
     }
 
-    /** Called whenever ExoPlayer state/timeline changes — refreshes cachedDuration. */
     private void refreshCachedDuration() {
         long d = effectiveDuration();
         if (d > 0 && timeTotal != null) timeTotal.setText(formatTime(d));
@@ -348,25 +295,18 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ── UI sync ───────────────────────────────────────────────────────────────
 
-    /**
-     * Updates timeCurrent and seekTimeline to reflect current playback position.
-     * timeCurrent ALWAYS updates (even without knowing duration).
-     * seekTimeline only updates when duration is known.
-     */
     private void syncTimeUI() {
         if (player == null) return;
         long cur = player.getCurrentPosition();
         long dur = effectiveDuration();
+        long buf = player.getBufferedPosition();
 
-        // Always show current time — proves the loop is alive
         if (timeCurrent != null) timeCurrent.setText(formatTime(Math.max(0, cur)));
-
-        if (dur > 0) {
-            if (seekTimeline != null) {
-                seekTimeline.setProgress((int) (cur * 1000L / dur));
-            }
-            if (timeTotal != null) timeTotal.setText(formatTime(dur));
+        if (dur > 0 && seekTimeline != null) {
+            seekTimeline.setProgress((int) (cur * 1000L / dur));
+            seekTimeline.setSecondaryProgress((int) (buf * 1000L / dur));
         }
+        if (dur > 0 && timeTotal != null) timeTotal.setText(formatTime(dur));
     }
 
     // ── Controls setup ────────────────────────────────────────────────────────
@@ -374,7 +314,6 @@ public class PlayerActivity extends AppCompatActivity {
     private void setupControls() {
         playerView.setOnClickListener(v -> toggleControls());
         controlsOverlay.setOnClickListener(v -> toggleControls());
-
         btnBack.setOnClickListener(v -> finish());
 
         btnPlayPause.setOnClickListener(v -> {
@@ -391,6 +330,7 @@ public class PlayerActivity extends AppCompatActivity {
             resetHideTimer();
         });
 
+        // ── Timeline seekbar ─────────────────────────────────────────────────
         seekTimeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar sb) {
                 isSeekingByUser = true;
@@ -399,20 +339,22 @@ public class PlayerActivity extends AppCompatActivity {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 long dur = effectiveDuration();
-                if (dur > 0 && timeCurrent != null) {
+                if (dur > 0 && timeCurrent != null)
                     timeCurrent.setText(formatTime(progress * dur / 1000L));
-                }
             }
             @Override public void onStopTrackingTouch(SeekBar sb) {
+                isSeekingByUser = false;
                 long dur = effectiveDuration();
                 if (dur > 0) {
-                    player.seekTo(Math.max(0, sb.getProgress() * dur / 1000L));
+                    long seekMs = Math.max(0, (long) sb.getProgress() * dur / 1000L);
+                    // Full restart so ExoPlayer reads moov first, then range-seeks.
+                    loadMediaAndSeek(currentQuality, seekMs);
                 }
-                isSeekingByUser = false;
                 resetHideTimer();
             }
         });
 
+        // ── Volume seekbar ───────────────────────────────────────────────────
         seekVolume.setMax(100);
         seekVolume.setProgress(100);
         seekVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -490,10 +432,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void showQualityMenu() {
         List<VideoFile> files = videoGroup.getFiles();
-        if (files == null || files.isEmpty()) {
-            Toast.makeText(this, "Нет доступных качеств", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (files == null || files.isEmpty()) return;
         PopupMenu menu = new PopupMenu(this, btnQuality);
         for (int i = 0; i < files.size(); i++) {
             String q = files.get(i).getQuality();
@@ -505,8 +444,13 @@ public class PlayerActivity extends AppCompatActivity {
                 long pos = player.getCurrentPosition();
                 currentQuality = sel.getQuality();
                 btnQuality.setText(currentQuality);
-                cachedDuration = C.TIME_UNSET; // reset for new stream
-                startPlayback(currentQuality, pos);
+                cachedDuration = C.TIME_UNSET;
+                // Re-seed from the new file's duration if available
+                if (sel.getDurationMs() > 0) {
+                    cachedDuration = sel.getDurationMs();
+                    if (timeTotal != null) timeTotal.setText(formatTime(cachedDuration));
+                }
+                loadMediaAndSeek(currentQuality, pos);
             }
             return true;
         });
@@ -528,23 +472,37 @@ public class PlayerActivity extends AppCompatActivity {
         catch (NumberFormatException e) { return 0; }
     }
 
-    // ── Favorite ──────────────────────────────────────────────────────────────
+    // ── Favourite ─────────────────────────────────────────────────────────────
 
     private void toggleFavorite() {
+        String token = AuthManager.bearerToken(this);
+        if (token.isEmpty()) {
+            Toast.makeText(this, getString(R.string.auth_required), Toast.LENGTH_SHORT).show();
+            return;
+        }
         isFavorite = !isFavorite;
         updateFavoriteIcon();
-        String token = ""; // TODO: real JWT
-        if (token.isEmpty()) {
-            Toast.makeText(this, "Требуется авторизация", Toast.LENGTH_SHORT).show();
-            isFavorite = !isFavorite;
-            updateFavoriteIcon();
-        }
+        Call<Void> call = isFavorite
+                ? ApiClient.get().addFavorite(token, videoGroup.getId())
+                : ApiClient.get().removeFavorite(token, videoGroup.getId());
+        call.enqueue(new Callback<Void>() {
+            @Override public void onResponse(@NonNull Call<Void> c, @NonNull Response<Void> r) {
+                if (!r.isSuccessful()) rollbackFavorite();
+            }
+            @Override public void onFailure(@NonNull Call<Void> c, @NonNull Throwable t) {
+                rollbackFavorite();
+                Toast.makeText(PlayerActivity.this, "Ошибка сети", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void rollbackFavorite() {
+        runOnUiThread(() -> { isFavorite = !isFavorite; updateFavoriteIcon(); });
     }
 
     private void updateFavoriteIcon() {
         if (btnFavorite != null)
-            btnFavorite.setImageResource(
-                    isFavorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+            btnFavorite.setImageResource(isFavorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
     }
 
     // ── Fullscreen ────────────────────────────────────────────────────────────
@@ -573,8 +531,7 @@ public class PlayerActivity extends AppCompatActivity {
         WindowInsetsControllerCompat wic = WindowCompat
                 .getInsetsController(getWindow(), getWindow().getDecorView());
         wic.hide(WindowInsetsCompat.Type.systemBars());
-        wic.setSystemBarsBehavior(
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        wic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         if (btnFullscreen != null) btnFullscreen.setImageResource(R.drawable.ic_fullscreen_exit);
     }
 
@@ -617,23 +574,44 @@ public class PlayerActivity extends AppCompatActivity {
     private void loadComments() {
         ApiClient.get().getComments(videoGroup.getId()).enqueue(new Callback<List<Comment>>() {
             @Override
-            public void onResponse(@NonNull Call<List<Comment>> c,
-                                   @NonNull Response<List<Comment>> r) {
+            public void onResponse(@NonNull Call<List<Comment>> c, @NonNull Response<List<Comment>> r) {
                 if (r.isSuccessful() && r.body() != null) {
                     commentAdapter.setItems(r.body());
                     if (commentsHeader != null)
                         commentsHeader.setText("Комментарии (" + r.body().size() + ")");
                 }
             }
-            @Override public void onFailure(@NonNull Call<List<Comment>> c,
-                                            @NonNull Throwable t) {}
+            @Override public void onFailure(@NonNull Call<List<Comment>> c, @NonNull Throwable t) {}
         });
     }
 
     private void submitComment() {
         String text = commentInput.getText().toString().trim();
         if (text.isEmpty()) return;
-        Toast.makeText(this, "Требуется авторизация для комментариев", Toast.LENGTH_SHORT).show();
+        String token = AuthManager.bearerToken(this);
+        if (token.isEmpty()) {
+            Toast.makeText(this, getString(R.string.auth_required), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Map<String, String> body = new HashMap<>();
+        body.put("text", text);
+        commentInput.setText("");
+        hideKeyboard();
+        ApiClient.get().addComment(token, videoGroup.getId(), body).enqueue(new Callback<Comment>() {
+            @Override
+            public void onResponse(@NonNull Call<Comment> c, @NonNull Response<Comment> r) {
+                if (r.isSuccessful() && r.body() != null) {
+                    commentAdapter.addItem(r.body());
+                    commentsRecycler.scrollToPosition(0);
+                    if (commentsHeader != null)
+                        commentsHeader.setText("Комментарии (" + commentAdapter.getItemCount() + ")");
+                }
+            }
+            @Override
+            public void onFailure(@NonNull Call<Comment> c, @NonNull Throwable t) {
+                Toast.makeText(PlayerActivity.this, "Ошибка отправки", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -667,11 +645,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-    @Override
-    protected void onStop() {
-        super.onStop();
-        if (player != null) player.pause();
-    }
+    @Override protected void onStop()    { super.onStop();    if (player != null) player.pause(); }
 
     @Override
     protected void onDestroy() {

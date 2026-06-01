@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using AndroidVideosServer.Data;
+using AndroidVideosServer.Helpers;
 using AndroidVideosServer.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,6 +35,18 @@ public partial class VideoSyncService
             .Where(f => VideoExtensions.Contains(Path.GetExtension(f).ToLower()))
             .ToList();
 
+        // ── Pre-process: ensure all MP4 files are in fast-start format ────────
+        // This moves the moov atom to the beginning of the file so ExoPlayer
+        // can determine duration and seek without issuing HTTP range requests.
+        foreach (var file in diskFiles.Where(f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
+                                               || f.EndsWith(".mov", StringComparison.OrdinalIgnoreCase)))
+        {
+            var created = File.GetCreationTimeUtc(file);  // preserve before potential rewrite
+            if (Mp4FastStart.EnsureFastStart(file))
+                File.SetCreationTimeUtc(file, created);   // restore so AddedDate stays accurate
+        }
+
+        // ── Parse file names and read metadata ────────────────────────────────
         var byTitle = new Dictionary<string, List<(string Quality, string FilePath, long FileSize, long DurationMs, DateTime Created)>>();
         foreach (var file in diskFiles)
         {
@@ -46,24 +59,19 @@ public partial class VideoSyncService
             var created  = File.GetCreationTimeUtc(file);
             var duration = ReadDurationMs(file);
 
-            if (!byTitle.ContainsKey(title))
-                byTitle[title] = [];
+            if (!byTitle.ContainsKey(title)) byTitle[title] = [];
             byTitle[title].Add((quality, file, size, duration, created));
         }
 
-        var existingGroups  = await _db.VideoGroups.Include(g => g.Files).ToListAsync();
-        var groupByTitle    = existingGroups.ToDictionary(g => g.Title);
-        var existingPaths   = existingGroups.SelectMany(g => g.Files).Select(f => f.FilePath).ToHashSet();
+        var existingGroups = await _db.VideoGroups.Include(g => g.Files).ToListAsync();
+        var groupByTitle   = existingGroups.ToDictionary(g => g.Title);
+        var existingPaths  = existingGroups.SelectMany(g => g.Files).Select(f => f.FilePath).ToHashSet();
 
         foreach (var (title, fileInfos) in byTitle)
         {
             if (!groupByTitle.TryGetValue(title, out var group))
             {
-                group = new VideoGroup
-                {
-                    Title = title,
-                    AddedDate = fileInfos.Min(f => f.Created)
-                };
+                group = new VideoGroup { Title = title, AddedDate = fileInfos.Min(f => f.Created) };
                 _db.VideoGroups.Add(group);
                 groupByTitle[title] = group;
             }
@@ -83,10 +91,9 @@ public partial class VideoSyncService
                 }
                 else
                 {
-                    // Update DurationMs if it was 0 (e.g. from a previous DB without this field)
-                    var existing = existingGroups
-                        .SelectMany(g => g.Files)
-                        .FirstOrDefault(f => f.FilePath == filePath);
+                    // Back-fill DurationMs for rows that existed before this field was added
+                    var existing = existingGroups.SelectMany(g => g.Files)
+                                                 .FirstOrDefault(f => f.FilePath == filePath);
                     if (existing != null && existing.DurationMs == 0 && durationMs > 0)
                         existing.DurationMs = durationMs;
                 }
@@ -97,7 +104,6 @@ public partial class VideoSyncService
         var staleFiles   = existingGroups.SelectMany(g => g.Files)
                                .Where(f => !currentPaths.Contains(f.FilePath)).ToList();
         _db.VideoFiles.RemoveRange(staleFiles);
-
         await _db.SaveChangesAsync();
 
         var emptyGroups = await _db.VideoGroups.Where(g => !g.Files.Any()).ToListAsync();
@@ -109,9 +115,8 @@ public partial class VideoSyncService
     }
 
     /// <summary>
-    /// Reads the video duration directly from the local file using TagLib.
-    /// Works for both fast-start and non-fast-start MP4 — no HTTP, no range requests.
-    /// Returns 0 on failure.
+    /// Reads video duration directly from the local file via TagLib.
+    /// Works for both fast-start and non-fast-start layouts — no HTTP involved.
     /// </summary>
     private static long ReadDurationMs(string filePath)
     {

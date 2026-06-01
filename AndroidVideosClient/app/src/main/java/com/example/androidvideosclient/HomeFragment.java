@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.androidvideosclient.adapter.RecentSearchAdapter;
 import com.example.androidvideosclient.adapter.VideoAdapter;
+import com.example.androidvideosclient.auth.AuthManager;
 import com.example.androidvideosclient.model.VideoFile;
 import com.example.androidvideosclient.model.VideoGroup;
 import com.example.androidvideosclient.network.ApiClient;
@@ -68,27 +69,43 @@ public class HomeFragment extends Fragment {
         return inflater.inflate(R.layout.fragment_home, container, false);
     }
 
+    /** True after the first successful view creation — used to gate onResume reloads. */
+    private boolean viewCreated = false;
+
     @Override
     public void onViewCreated(@NonNull View root, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(root, savedInstanceState);
 
-        searchEdit    = root.findViewById(R.id.search_edit);
-        searchClear   = root.findViewById(R.id.search_clear);
-        videoRecycler = root.findViewById(R.id.video_recycler);
+        searchEdit     = root.findViewById(R.id.search_edit);
+        searchClear    = root.findViewById(R.id.search_clear);
+        videoRecycler  = root.findViewById(R.id.video_recycler);
         recentRecycler = root.findViewById(R.id.recent_recycler);
-        progressBar   = root.findViewById(R.id.progress_bar);
-        emptyState    = root.findViewById(R.id.empty_state);
-        emptyText     = root.findViewById(R.id.empty_text);
-        retryButton   = root.findViewById(R.id.retry_button);
-        searchOverlay = root.findViewById(R.id.search_overlay);
-        recentPanel   = root.findViewById(R.id.recent_panel);
-        clearRecent   = root.findViewById(R.id.clear_recent);
+        progressBar    = root.findViewById(R.id.progress_bar);
+        emptyState     = root.findViewById(R.id.empty_state);
+        emptyText      = root.findViewById(R.id.empty_text);
+        retryButton    = root.findViewById(R.id.retry_button);
+        searchOverlay  = root.findViewById(R.id.search_overlay);
+        recentPanel    = root.findViewById(R.id.recent_panel);
+        clearRecent    = root.findViewById(R.id.clear_recent);
 
         setupVideoList();
         setupRecentSearches();
         setupSearchBar();
 
         loadVideos();
+        viewCreated = true;
+    }
+
+    /**
+     * Reload the video list every time the user returns to this fragment
+     * (e.g. after watching a video and adding a comment) so that the
+     * comment counts and favourite flags shown in the list are up-to-date.
+     * Skip the very first resume because onViewCreated already calls loadVideos().
+     */
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (viewCreated) loadVideos();
     }
 
     // ── Video list ────────────────────────────────────────────────────────────
@@ -108,7 +125,11 @@ public class HomeFragment extends Fragment {
 
     private void loadVideos() {
         showLoading(true);
-        ApiClient.get().getVideos(null).enqueue(new Callback<List<VideoGroup>>() {
+        // Pass JWT so the server can set isFavorite correctly for the logged-in user.
+        // Retrofit silently omits null @Header values (anonymous request).
+        String auth = AuthManager.isLoggedIn(requireContext())
+                ? AuthManager.bearerToken(requireContext()) : null;
+        ApiClient.get().getVideos(auth, null).enqueue(new Callback<List<VideoGroup>>() {
             @Override
             public void onResponse(@NonNull Call<List<VideoGroup>> call,
                                    @NonNull Response<List<VideoGroup>> response) {

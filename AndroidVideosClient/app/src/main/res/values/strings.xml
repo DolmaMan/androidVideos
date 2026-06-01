@@ -8,5 +8,12 @@
     <string name="no_videos">Нет видео</string>
     <string name="error_loading">Не удалось загрузить видео</string>
     <string name="retry">Повторить</string>
-    <string name="profile_empty">Профиль</string>
+    <string name="sign_in_with_google">Войти через Google</string>
+    <string name="sign_in_prompt">Войдите в аккаунт Google</string>
+    <string name="sign_in_subtitle">для доступа к избранным видео</string>
+    <string name="sign_out">Выйти</string>
+    <string name="first_login">Первый вход: %s</string>
+    <string name="favorites_title">Избранное</string>
+    <string name="favorites_empty">Нет избранных роликов</string>
+    <string name="auth_required">Войдите в аккаунт для этого действия</string>
 </resources>

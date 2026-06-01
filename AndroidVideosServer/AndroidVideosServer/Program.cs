@@ -44,10 +44,21 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    // EnsureDeleted + EnsureCreated applies schema changes (new DurationMs column).
-    // Safe for dev: all data is re-scanned from VideoRes on every start.
-    db.Database.EnsureDeleted();
+    // Smart init: only wipe the DB when the schema is outdated (missing columns).
+    // This preserves comments, users and favorites across normal restarts.
     db.Database.EnsureCreated();
+    try
+    {
+        // Probe for DurationMs — added when we last changed the schema.
+        // If the column is missing we get a SqliteException here.
+        db.Database.ExecuteSqlRaw("SELECT DurationMs FROM VideoFiles LIMIT 1");
+    }
+    catch
+    {
+        // Schema is outdated — one-time wipe then recreate with current schema.
+        db.Database.EnsureDeleted();
+        db.Database.EnsureCreated();
+    }
     var sync = scope.ServiceProvider.GetRequiredService<VideoSyncService>();
     await sync.SyncAsync();
 }

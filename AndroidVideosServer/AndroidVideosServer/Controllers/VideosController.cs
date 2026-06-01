@@ -77,11 +77,15 @@ public class VideosController : ControllerBase
         if (file is null) return NotFound();
         if (!System.IO.File.Exists(file.FilePath)) return NotFound("File not found on disk");
 
-        // Explicit headers so ExoPlayer can make range requests and determine duration.
-        // This is critical for MP4 files where the moov atom is at the end of the file.
-        Response.Headers["Accept-Ranges"] = "bytes";
-        Response.Headers["Content-Length"] = new System.IO.FileInfo(file.FilePath).Length.ToString();
-
+        // PhysicalFileResult(enableRangeProcessing: true) already sets:
+        //   Accept-Ranges: bytes          — full response (200)
+        //   Content-Length: <file-size>   — full response (200)
+        //   Content-Range / Content-Length — partial response (206)
+        //
+        // Do NOT set Content-Length manually: if we preset the full-file size and
+        // ASP.NET also sets the partial size for a 206 response, ExoPlayer receives
+        // two conflicting Content-Length headers, considers the stream non-seekable,
+        // and all player.seekTo() calls silently have no effect.
         return PhysicalFile(file.FilePath, "video/mp4", enableRangeProcessing: true);
     }
 
