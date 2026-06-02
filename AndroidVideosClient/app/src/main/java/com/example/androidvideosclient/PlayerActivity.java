@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -68,6 +69,8 @@ public class PlayerActivity extends AppCompatActivity {
     private View         scrollContent;
     private TextView     commentsHeader, detailTitle;
     private RecyclerView commentsRecycler;
+    private TextView     commentsLoading, commentsEmpty;
+    private View         commentInputBar, commentInputRow, commentAuthPrompt;
     private EditText     commentInput;
     private ImageButton  btnSendComment;
 
@@ -150,9 +153,14 @@ public class PlayerActivity extends AppCompatActivity {
         scrollContent    = findViewById(R.id.scroll_content);
         commentsHeader   = findViewById(R.id.comments_header);
         detailTitle      = findViewById(R.id.detail_title);
-        commentsRecycler = findViewById(R.id.comments_recycler);
-        commentInput     = findViewById(R.id.comment_input);
-        btnSendComment   = findViewById(R.id.btn_send_comment);
+        commentsRecycler  = findViewById(R.id.comments_recycler);
+        commentsLoading   = findViewById(R.id.comments_loading);
+        commentsEmpty     = findViewById(R.id.comments_empty);
+        commentInputBar   = findViewById(R.id.comment_input_bar);
+        commentInputRow   = findViewById(R.id.comment_input_row);
+        commentAuthPrompt = findViewById(R.id.comment_auth_prompt);
+        commentInput      = findViewById(R.id.comment_input);
+        btnSendComment    = findViewById(R.id.btn_send_comment);
     }
 
     private void parseIntent() {
@@ -178,13 +186,25 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void setupInsets() {
+        // Status bar → pad the top player controls bar
         View top = findViewById(R.id.top_controls);
-        if (top == null) return;
-        ViewCompat.setOnApplyWindowInsetsListener(top, (v, insets) -> {
-            int t = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
-            v.setPadding(v.getPaddingLeft(), t + dpToPx(4), v.getPaddingRight(), v.getPaddingBottom());
-            return insets;
-        });
+        if (top != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(top, (v, insets) -> {
+                int t = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+                v.setPadding(v.getPaddingLeft(), t + dpToPx(4),
+                        v.getPaddingRight(), v.getPaddingBottom());
+                return insets;
+            });
+        }
+        // Navigation bar → pad the comment input bar so it sits above system buttons
+        if (commentInputBar != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(commentInputBar, (v, insets) -> {
+                int navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(),
+                        v.getPaddingRight(), navBottom);
+                return insets;
+            });
+        }
     }
 
     // ── ExoPlayer ─────────────────────────────────────────────────────────────
@@ -217,7 +237,28 @@ public class PlayerActivity extends AppCompatActivity {
                 if (bufferingProgress != null)
                     bufferingProgress.setVisibility(
                             state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                if (state == Player.STATE_READY) refreshCachedDuration();
+                // Try to grab duration as soon as ExoPlayer has the info
+                if (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+                    refreshCachedDuration();
+            }
+
+            /**
+             * Fired every time ExoPlayer's internal timeline changes — including
+             * the moment it finishes parsing the moov atom and learns the duration.
+             * This is the most reliable hook for non-faststart MP4 over HTTP.
+             */
+            @Override
+            public void onTimelineChanged(@NonNull Timeline timeline, int reason) {
+                if (timeline.isEmpty()) return;
+                try {
+                    Timeline.Window w = new Timeline.Window();
+                    timeline.getWindow(player.getCurrentMediaItemIndex(), w);
+                    if (w.durationUs != C.TIME_UNSET && w.durationUs > 0) {
+                        long ms = w.durationUs / 1000;
+                        cachedDuration = ms;
+                        if (timeTotal != null) timeTotal.setText(formatTime(ms));
+                    }
+                } catch (Exception ignored) {}
             }
 
             @Override
@@ -561,27 +602,52 @@ public class PlayerActivity extends AppCompatActivity {
         commentsRecycler.setAdapter(commentAdapter);
         commentsRecycler.setNestedScrollingEnabled(false);
 
-        commentInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                submitComment(); return true;
-            }
-            return false;
-        });
-        btnSendComment.setOnClickListener(v -> submitComment());
+        // Show the right input UI based on auth state
+        boolean loggedIn = AuthManager.isLoggedIn(this);
+        if (commentInputRow  != null) commentInputRow .setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        if (commentAuthPrompt != null) commentAuthPrompt.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+
+        if (commentInput != null) {
+            commentInput.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_SEND
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                    submitComment(); return true;
+                }
+                return false;
+            });
+        }
+        if (btnSendComment != null) btnSendComment.setOnClickListener(v -> submitComment());
     }
 
     private void loadComments() {
         ApiClient.get().getComments(videoGroup.getId()).enqueue(new Callback<List<Comment>>() {
             @Override
-            public void onResponse(@NonNull Call<List<Comment>> c, @NonNull Response<List<Comment>> r) {
+            public void onResponse(@NonNull Call<List<Comment>> c,
+                                   @NonNull Response<List<Comment>> r) {
+                // Always hide the loading indicator first
+                if (commentsLoading != null) commentsLoading.setVisibility(View.GONE);
+
                 if (r.isSuccessful() && r.body() != null) {
-                    commentAdapter.setItems(r.body());
+                    List<Comment> list = r.body();
+                    if (list.isEmpty()) {
+                        if (commentsEmpty   != null) commentsEmpty  .setVisibility(View.VISIBLE);
+                        if (commentsRecycler != null) commentsRecycler.setVisibility(View.GONE);
+                    } else {
+                        if (commentsEmpty   != null) commentsEmpty  .setVisibility(View.GONE);
+                        if (commentsRecycler != null) commentsRecycler.setVisibility(View.VISIBLE);
+                        commentAdapter.setItems(list);
+                    }
                     if (commentsHeader != null)
-                        commentsHeader.setText("Комментарии (" + r.body().size() + ")");
+                        commentsHeader.setText("Комментарии (" + list.size() + ")");
+                } else {
+                    if (commentsHeader != null)
+                        commentsHeader.setText("Комментарии (ошибка " + r.code() + ")");
                 }
             }
-            @Override public void onFailure(@NonNull Call<List<Comment>> c, @NonNull Throwable t) {}
+            @Override public void onFailure(@NonNull Call<List<Comment>> c, @NonNull Throwable t) {
+                if (commentsLoading != null) commentsLoading.setVisibility(View.GONE);
+                if (commentsHeader  != null) commentsHeader .setText("Комментарии (нет соединения)");
+            }
         });
     }
 
@@ -601,6 +667,9 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onResponse(@NonNull Call<Comment> c, @NonNull Response<Comment> r) {
                 if (r.isSuccessful() && r.body() != null) {
+                    // Make sure the list is visible before adding the first item
+                    if (commentsEmpty   != null) commentsEmpty  .setVisibility(View.GONE);
+                    if (commentsRecycler != null) commentsRecycler.setVisibility(View.VISIBLE);
                     commentAdapter.addItem(r.body());
                     commentsRecycler.scrollToPosition(0);
                     if (commentsHeader != null)

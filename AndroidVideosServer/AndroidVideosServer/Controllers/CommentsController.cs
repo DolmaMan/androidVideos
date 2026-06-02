@@ -23,13 +23,34 @@ public class CommentsController : ControllerBase
         if (!await _db.VideoGroups.AnyAsync(g => g.Id == videoGroupId))
             return NotFound();
 
-        var comments = await _db.Comments
-            .Include(c => c.User)
+        // Anonymous-type projection keeps all SQL generation inside EF Core —
+        // no Include() needed, no risk of lazy-loading after DbContext scope ends,
+        // and no lazy IEnumerable<T> being serialized after the action returns.
+        var rows = await _db.Comments
             .Where(c => c.VideoGroupId == videoGroupId)
             .OrderByDescending(c => c.CreatedAt)
+            .Select(c => new
+            {
+                c.Id,
+                c.Text,
+                c.CreatedAt,
+                UserName     = c.User == null ? "" : c.User.Name,
+                UserAvatarUrl = c.User == null ? "" : c.User.AvatarUrl
+            })
             .ToListAsync();
 
-        return Ok(comments.Select(ToDto));
+        // Map to DTOs in C# where DateTime.ToString() is allowed
+        var dtos = rows.Select(r => new CommentDto
+        {
+            Id            = r.Id,
+            Text          = r.Text,
+            CreatedAt     = r.CreatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+            UserName      = r.UserName,
+            UserAvatarUrl  = r.UserAvatarUrl
+        }).ToList(); // materialise before Ok() so there is no lazy enumeration
+
+        Console.WriteLine($"[Comments] videoGroupId={videoGroupId} → {dtos.Count} comment(s)");
+        return Ok(dtos);
     }
 
     /// <summary>Posts a comment. Requires a valid JWT (Bearer token).</summary>
@@ -63,24 +84,15 @@ public class CommentsController : ControllerBase
 
         return Created(
             $"/api/videos/{videoGroupId}/comments/{comment.Id}",
-            ToDto(comment, user));
+            new CommentDto
+            {
+                Id            = comment.Id,
+                Text          = comment.Text,
+                CreatedAt     = comment.CreatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                UserName      = user.Name,
+                UserAvatarUrl  = user.AvatarUrl
+            });
     }
-
-    // ── Helpers ───────────────────────────────────────────────────────────
-
-    private static CommentDto ToDto(Comment c) =>
-        ToDto(c, c.User);
-
-    private static CommentDto ToDto(Comment c, User user) => new()
-    {
-        Id           = c.Id,
-        Text         = c.Text,
-        // AppDbContext.UtcConverter marks the value as UTC on read.
-        // We just format it; no timezone conversion needed.
-        CreatedAt    = c.CreatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-        UserName     = user?.Name     ?? string.Empty,
-        UserAvatarUrl = user?.AvatarUrl ?? string.Empty
-    };
 }
 
 public record AddCommentRequest(string Text);

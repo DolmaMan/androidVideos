@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using AndroidVideosServer.Data;
-using AndroidVideosServer.Helpers;
+using AndroidVideosServer.Helpers;   // Mp4FastStart, Mp4Duration
 using AndroidVideosServer.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -91,10 +91,12 @@ public partial class VideoSyncService
                 }
                 else
                 {
-                    // Back-fill DurationMs for rows that existed before this field was added
+                    // Always refresh DurationMs from TagLib on each server start —
+                    // this ensures the value is populated even if a previous run
+                    // stored 0 (e.g. first run before TagLib was added).
                     var existing = existingGroups.SelectMany(g => g.Files)
                                                  .FirstOrDefault(f => f.FilePath == filePath);
-                    if (existing != null && existing.DurationMs == 0 && durationMs > 0)
+                    if (existing != null && durationMs > 0)
                         existing.DurationMs = durationMs;
                 }
             }
@@ -115,19 +117,42 @@ public partial class VideoSyncService
     }
 
     /// <summary>
-    /// Reads video duration directly from the local file via TagLib.
-    /// Works for both fast-start and non-fast-start layouts — no HTTP involved.
+    /// Reads video duration from the local file.
+    ///
+    /// Strategy (two independent implementations so one always succeeds):
+    ///   1. TagLib — high-level, handles many edge-cases.
+    ///   2. Mp4Duration — pure C# mvhd atom parser, zero external deps.
+    ///      Used when TagLib returns 0 or throws.
     /// </summary>
     private static long ReadDurationMs(string filePath)
     {
+        // ── Attempt 1: TagLib ────────────────────────────────────────────────
+        long ms = 0;
         try
         {
             using var f = TagLib.File.Create(filePath);
-            return (long)f.Properties.Duration.TotalMilliseconds;
+            ms = (long)f.Properties.Duration.TotalMilliseconds;
         }
-        catch
+        catch (Exception ex)
         {
-            return 0;
+            Console.Error.WriteLine(
+                $"[Duration] TagLib failed for '{Path.GetFileName(filePath)}': {ex.Message}");
         }
+
+        if (ms > 0)
+        {
+            Console.WriteLine($"[Duration] {Path.GetFileName(filePath)} = {ms} ms (TagLib)");
+            return ms;
+        }
+
+        // ── Attempt 2: direct mvhd atom parser ──────────────────────────────
+        ms = Mp4Duration.GetMs(filePath);
+        if (ms > 0)
+            Console.WriteLine($"[Duration] {Path.GetFileName(filePath)} = {ms} ms (mvhd)");
+        else
+            Console.Error.WriteLine(
+                $"[Duration] Could not read duration for '{Path.GetFileName(filePath)}'");
+
+        return ms;
     }
 }

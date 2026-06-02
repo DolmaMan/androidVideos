@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Root: LinearLayout so player_frame takes fixed height, scroll takes rest -->
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -9,16 +8,13 @@
     android:orientation="vertical"
     android:background="@android:color/black">
 
-    <!-- ── Player area ──────────────────────────────────────────────────── -->
+    <!-- ── Player ────────────────────────────────────────────────────────── -->
     <FrameLayout
         android:id="@+id/player_frame"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@android:color/black">
 
-        <!-- Media3 PlayerView — handles surface lifecycle automatically.
-             All HTTP requests go through our DefaultHttpDataSource.Factory,
-             which includes ngrok headers and proper range-request support. -->
         <androidx.media3.ui.PlayerView
             android:id="@+id/player_view"
             android:layout_width="match_parent"
@@ -27,7 +23,6 @@
             app:resize_mode="fit"
             android:background="@android:color/black" />
 
-        <!-- Buffering spinner (always visible, controlled by ExoPlayer listener) -->
         <ProgressBar
             android:id="@+id/buffering_progress"
             android:layout_width="48dp"
@@ -36,27 +31,21 @@
             android:indeterminateTint="@color/green"
             android:visibility="gone" />
 
-        <!-- Controls overlay: tapped to show/hide with auto-hide -->
+        <!-- Controls overlay -->
         <FrameLayout
             android:id="@+id/controls_overlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <!-- Top gradient -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="80dp"
+            <View android:layout_width="match_parent" android:layout_height="80dp"
                 android:layout_gravity="top"
                 android:background="@drawable/gradient_player_top" />
 
-            <!-- Bottom gradient -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="120dp"
+            <View android:layout_width="match_parent" android:layout_height="120dp"
                 android:layout_gravity="bottom"
                 android:background="@drawable/gradient_player_bottom" />
 
-            <!-- Top bar: back | title | favorite -->
+            <!-- Top bar -->
             <LinearLayout
                 android:id="@+id/top_controls"
                 android:layout_width="match_parent"
@@ -96,7 +85,7 @@
                     android:contentDescription="@null" />
             </LinearLayout>
 
-            <!-- Center controls: replay | play/pause | forward -->
+            <!-- Center controls -->
             <LinearLayout
                 android:id="@+id/center_controls"
                 android:layout_width="wrap_content"
@@ -131,7 +120,7 @@
                     android:contentDescription="@null" />
             </LinearLayout>
 
-            <!-- Bottom controls: seekbar + second row -->
+            <!-- Bottom controls -->
             <LinearLayout
                 android:id="@+id/bottom_controls"
                 android:layout_width="match_parent"
@@ -151,7 +140,6 @@
                     android:progressBackgroundTint="#55FFFFFF"
                     android:secondaryProgressTint="#4400C853" />
 
-                <!-- Time + controls row -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="36dp"
@@ -177,14 +165,13 @@
                         android:id="@+id/time_total"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="00:00"
+                        android:text="--:--"
                         android:textColor="#88FFFFFF"
                         android:textSize="11sp" />
 
                     <Space android:layout_width="0dp" android:layout_height="1dp"
                         android:layout_weight="1" />
 
-                    <!-- Volume -->
                     <ImageButton
                         android:id="@+id/btn_volume"
                         android:layout_width="32dp"
@@ -204,7 +191,6 @@
                         android:thumbTint="@color/white"
                         android:progressBackgroundTint="#44FFFFFF" />
 
-                    <!-- Speed button (text) -->
                     <TextView
                         android:id="@+id/btn_speed"
                         android:layout_width="wrap_content"
@@ -217,7 +203,6 @@
                         android:paddingHorizontal="6dp"
                         android:background="?attr/selectableItemBackground" />
 
-                    <!-- Quality button (text) -->
                     <TextView
                         android:id="@+id/btn_quality"
                         android:layout_width="wrap_content"
@@ -230,7 +215,6 @@
                         android:paddingHorizontal="6dp"
                         android:background="?attr/selectableItemBackground" />
 
-                    <!-- Fullscreen -->
                     <ImageButton
                         android:id="@+id/btn_fullscreen"
                         android:layout_width="36dp"
@@ -245,7 +229,7 @@
         </FrameLayout>
     </FrameLayout>
 
-    <!-- ── Scrollable content (comments) ───────────────────────────────── -->
+    <!-- ── Comments (scrollable) ─────────────────────────────────────────── -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scroll_content"
         android:layout_width="match_parent"
@@ -259,125 +243,35 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Video title + meta -->
-            <LinearLayout
+            <!-- Video title -->
+            <TextView
+                android:id="@+id/detail_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
                 android:paddingHorizontal="14dp"
                 android:paddingTop="14dp"
-                android:paddingBottom="10dp">
+                android:paddingBottom="12dp"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:lineSpacingMultiplier="1.25" />
 
-                <TextView
-                    android:id="@+id/detail_title"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:lineSpacingMultiplier="1.25" />
-
-            </LinearLayout>
-
-            <!-- Divider -->
             <View android:layout_width="match_parent" android:layout_height="1dp"
                 android:background="@color/divider" />
 
-            <!-- Comments header row -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="14dp">
-
-                <TextView
-                    android:id="@+id/comments_header"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Комментарии"
-                    android:textColor="@color/text_primary"
-                    android:textSize="14sp" />
-            </LinearLayout>
-
-            <!-- Divider before input -->
-            <View android:layout_width="match_parent" android:layout_height="1dp"
-                android:background="@color/divider" />
-
-            <!-- Comment input area: switches between auth-prompt and actual input -->
-            <FrameLayout
+            <!-- Comments header -->
+            <TextView
+                android:id="@+id/comments_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingVertical="8dp">
+                android:paddingHorizontal="14dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="10dp"
+                android:text="Комментарии"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <!-- Shown when NOT authenticated -->
-                <LinearLayout
-                    android:id="@+id/comment_auth_prompt"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="16dp"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:src="@drawable/ic_profile"
-                        android:contentDescription="@null"
-                        android:alpha="0.5" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:text="Войдите, чтобы оставить комментарий"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <!-- Shown when authenticated -->
-                <LinearLayout
-                    android:id="@+id/comment_input_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:visibility="gone">
-
-                    <EditText
-                        android:id="@+id/comment_input"
-                        android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_add_comment"
-                        android:hint="Напишите комментарий…"
-                        android:textColorHint="@color/text_hint"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:paddingHorizontal="16dp"
-                        android:singleLine="true"
-                        android:imeOptions="actionSend"
-                        android:maxLength="1000" />
-
-                    <ImageButton
-                        android:id="@+id/btn_send_comment"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
-                        android:src="@drawable/ic_send"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@null" />
-                </LinearLayout>
-
-            </FrameLayout>
-
-            <!-- Divider below input -->
-            <View android:layout_width="match_parent" android:layout_height="1dp"
-                android:background="@color/divider" />
-
-            <!-- Empty / loading state for comments -->
+            <!-- Loading state -->
             <TextView
                 android:id="@+id/comments_loading"
                 android:layout_width="match_parent"
@@ -389,18 +283,19 @@
                 android:textSize="13sp"
                 android:visibility="visible" />
 
+            <!-- Empty state -->
             <TextView
                 android:id="@+id/comments_empty"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:paddingVertical="24dp"
-                android:text="Нет комментариев"
+                android:text="Нет комментариев — будьте первым!"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 android:visibility="gone" />
 
-            <!-- Comments list -->
+            <!-- Comments list (initially GONE — loadComments() makes it VISIBLE) -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/comments_recycler"
                 android:layout_width="match_parent"
@@ -409,8 +304,86 @@
                 android:overScrollMode="never"
                 android:visibility="gone" />
 
-            <View android:layout_width="match_parent" android:layout_height="16dp" />
+            <!-- Bottom spacer so last comment isn't hidden by input bar -->
+            <View android:layout_width="match_parent" android:layout_height="8dp" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
+
+    <!-- ── Fixed comment input bar (always at screen bottom) ─────────────── -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/divider" />
+
+    <!-- android:paddingBottom is set in code to match the system nav-bar height -->
+    <FrameLayout
+        android:id="@+id/comment_input_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="58dp"
+        android:background="@color/bg_surface">
+
+        <!-- Not authenticated -->
+        <LinearLayout
+            android:id="@+id/comment_auth_prompt"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="16dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_profile"
+                android:alpha="0.4"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:text="Войдите, чтобы оставить комментарий"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Authenticated -->
+        <LinearLayout
+            android:id="@+id/comment_input_row"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/comment_input"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_add_comment"
+                android:hint="Напишите комментарий…"
+                android:textColorHint="@color/text_hint"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:paddingHorizontal="14dp"
+                android:singleLine="true"
+                android:imeOptions="actionSend"
+                android:maxLength="1000" />
+
+            <ImageButton
+                android:id="@+id/btn_send_comment"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:src="@drawable/ic_send"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@null" />
+        </LinearLayout>
+
+    </FrameLayout>
 
 </LinearLayout>
